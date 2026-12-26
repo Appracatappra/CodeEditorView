@@ -599,7 +599,9 @@ extension CodeView {
       let reason: CompletionTriggerReason = if completionPanel.isKeyWindow { .incomplete } else { .standard },
           completions                     = try await languageService.completions(at: location, reason: reason)
       try Task.checkCancellation()   // may have been cancelled in the meantime due to further user action
-      guard isCurrent() else { return }
+      guard isCurrent(),
+            explicitTrigger || window?.isKeyWindow == true || completionPanel.isKeyWindow
+      else { return }
       show(completions: completions, for: rangeForUserCompletion, explicitTrigger: explicitTrigger, isCurrent: isCurrent)
 
     } catch let error { logger.trace("Completion action failed: \(error.localizedDescription)") }
@@ -636,63 +638,52 @@ extension CodeView {
   /// FIXME: should, .e.g., include "'" as well.)
   private static let identifierCharacterSet = CharacterSet.alphanumerics.union(.init(charactersIn: "_"))
 
-  /// This function needs to be invoked whenever the completion range changes; i.e., once a text change has been made.
-  ///
-  /// - Parameter range: The current completion range (range of partial word in front of the insertion point) as
-  ///       reported by the text view.
-  ///
-  func considerCompletionFor(range: NSRange) {
-
-    /// We don't want to automatically trigger completion for ranges that do not produce sensible results, such as
-    /// ranges of purely numeric characters. Moreover, we do not automatically trigger completions for ranges that end
-    /// in the middle of an identifier.
-    ///
-    func rangeContentsWarrantsAutoCompletion() -> Bool {
-      guard let codeStorage = optCodeStorage,
-            let substring   = codeStorage.string[range]
-      else { return false }
-
-      // FIXME: For languages with user-definable symbol identifiers, it would make sense to trigger auto-completion
-      // FIXME: for ranges that consist of symbols only, but, e.g., the Haskell Language Server doesn't seem to return
-      // FIXME: sensible results. This ought to be improved.
-
-      // For now, we look for at least one letter.
-      let atLeastOneLetter = substring.unicodeScalars.first{ CharacterSet.letters.contains($0) } != nil
-
-      let notInMiddleOfIndentifier = if let next = codeStorage.string[NSRange(location: range.max, length: 1)],
-                                        let nextCharacter = next.unicodeScalars.first
-                                     {
-                                       !CodeView.identifierCharacterSet.contains(nextCharacter)
-                                     } else { true }
-
-      return atLeastOneLetter && notInMiddleOfIndentifier
-    }
-
-    guard let codeStorageDelegate = optCodeStorage?.delegate as? CodeStorageDelegate else { return }
-
-    // Stop any already running completion task
+  /// Debounces completion for a newly typed identifier character at the end of a prefix.
+  /// Explicit requests do not use this gate.
+  func considerCompletionFor(range: NSRange, typedCharacter edit: NSRange?) {
     completionTask?.cancel()
-
-    let withinComment = codeStorageDelegate.lineMap.isWithinComment(range: NSRange(location: range.max, length: 0))
-    if completionPlaceholders.isEmpty && isEditable && range.length > 0 && !withinComment
-        && (codeStorageDelegate.processingOneCharacterAddition || completionPanel.isVisible)
-        && rangeContentsWarrantsAutoCompletion()
-    {
-
-      completionTask = Task {
-
-        // Delay completion a bit at the start of a word (the user may still be typing) unless the completion window
-        // is already open.
-        // NB: throws if task gets cancelled in the meantime.
-        if range.length < 3 && !completionPanel.isKeyWindow { try await Task.sleep(until: .now + .seconds(0.2)) }
-
-        // Trigger completion
-        try await computeAndShowCompletions(at: range.max, explicitTrigger: false)
-      }
-
-    } else {
+    guard isEditable, !hasMarkedText(), completionPlaceholders.isEmpty,
+          optLanguageService != nil,
+          let edit, let storage = optCodeStorage,
+          let delegate = storage.delegate as? CodeStorageDelegate,
+          selectedRanges == [NSValue(range: NSRange(location: range.upperBound, length: 0))],
+          Self.canAutomaticallyComplete(storage.string, prefix: range, typedCharacter: edit,
+                                        panelIsOpen: completionPanel.isKeyWindow),
+          !delegate.lineMap.isWithinComment(range: NSRange(location: range.upperBound, length: 0))
+    else {
       dismissCompletions()
+      return
     }
+
+    let source = storage.string
+    completionTask = Task { [weak self] in
+      guard let self else { return }
+      if !self.completionPanel.isKeyWindow {
+        try await Task.sleep(for: .milliseconds(450))
+      }
+      guard self.string == source, self.window?.isKeyWindow == true || self.completionPanel.isKeyWindow else { return }
+      try await self.computeAndShowCompletions(at: range.upperBound, explicitTrigger: false)
+    }
+  }
+
+  /// Checks the actual edit rather than trusting the native completion range to exclude punctuation.
+  static func canAutomaticallyComplete(_ source: String, prefix: NSRange, typedCharacter edit: NSRange,
+                                       panelIsOpen: Bool) -> Bool {
+    guard let prefixRange = Range(prefix, in: source), let editRange = Range(edit, in: source),
+          prefixRange.upperBound == editRange.upperBound,
+          prefixRange.lowerBound <= editRange.lowerBound,
+          !editRange.isEmpty,
+          source[editRange].unicodeScalars.allSatisfy(identifierCharacterSet.contains)
+    else { return false }
+
+    let word = source[prefixRange]
+    guard word.count >= (panelIsOpen ? 1 : 3),
+          word.unicodeScalars.allSatisfy(identifierCharacterSet.contains),
+          word.unicodeScalars.contains(where: CharacterSet.letters.contains)
+    else { return false }
+
+    return prefixRange.upperBound == source.endIndex
+      || !source[prefixRange.upperBound].unicodeScalars.contains(where: identifierCharacterSet.contains)
   }
 
 }

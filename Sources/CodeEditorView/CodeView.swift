@@ -506,6 +506,9 @@ final class CodeView: NSTextView {
   /// Pending snippet fields, starting with the active field and ending at the exit caret.
   var completionPlaceholders: [NSRange] = []
 
+  /// The latest single-character insertion outside a template field, consumed by the text-change notification.
+  var automaticCompletionEdit: NSRange?
+
   /// KVO observations that need to be retained.
   ///
   var observations: [NSKeyValueObservation] = []
@@ -601,7 +604,11 @@ final class CodeView: NSTextView {
     // Add a text storage delegate that maintains a line map
     codeStorage.delegate = codeStorageDelegate
     codeStorageDelegate.didEditCharacters = { [weak self] range, delta in
-      self?.updateCompletionPlaceholders(after: range, lengthDelta: delta)
+      guard let self else { return }
+      // Capture template state before an edit can end the field session.
+      self.automaticCompletionEdit = self.completionPlaceholders.isEmpty && range.length == 1 && delta == 1
+        ? range : nil
+      self.updateCompletionPlaceholders(after: range, lengthDelta: delta)
     }
 
 
@@ -706,8 +713,11 @@ final class CodeView: NSTextView {
                                                queue: .main) { [weak self] _ in
 
 //        self?.infoPopover?.close()
-        self?.considerCompletionFor(range: self!.rangeForUserCompletion)
-        self?.invalidateMessageViews(withIDs: self!.codeStorageDelegate.lastInvalidatedMessageIDs)
+        guard let self else { return }
+        let edit = self.automaticCompletionEdit
+        self.automaticCompletionEdit = nil
+        self.considerCompletionFor(range: self.rangeForUserCompletion, typedCharacter: edit)
+        self.invalidateMessageViews(withIDs: self.codeStorageDelegate.lastInvalidatedMessageIDs)
       }
 
     // Popups should disappear on cursor change.
