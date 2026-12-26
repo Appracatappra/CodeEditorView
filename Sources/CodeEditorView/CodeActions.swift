@@ -145,6 +145,9 @@ final class CompletionPanel: NSPanel {
 
   struct CompletionView: View {
     @Bindable var viewState: ObservableViewState
+    var language: LanguageConfiguration = .none
+    var theme: Theme = .defaultLight
+    var accept: (Int) -> Void = { _ in }
 
     @FocusState private var isFocused: Bool
 
@@ -160,7 +163,39 @@ final class CompletionPanel: NSPanel {
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
         }
+        // The list's primary action handles double-click and resolves the clicked row's identity.
+        .contextMenu(forSelectionType: Int.self) { _ in
+        } primaryAction: { ids in
+          if let id = ids.first { accept(id) }
+        }
       }
+    }
+
+    /// Renders a code detail without adding a second editable text view to the popup.
+    private func codePreview(_ code: String) -> some View {
+      Text(Self.highlightedCode(code, language: language, theme: theme))
+        .font(Font(theme.font))
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(Color(nsColor: theme.backgroundColour), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// Uses the editor's storage delegate and token-to-colour mapping for read-only code.
+    static func highlightedCode(_ code: String, language: LanguageConfiguration, theme: Theme) -> AttributedString {
+      let storage = CodeStorage(theme: theme)
+      let delegate = CodeStorageDelegate(with: language, isPreview: true, setText: { _ in })
+      storage.delegate = delegate
+      storage.replaceCharacters(in: .zero, with: code)
+      var result = AttributedString(code)
+      result.foregroundColor = Color(nsColor: theme.textColour)
+      withExtendedLifetime(delegate) {
+        storage.enumerateTokens(in: NSRange(location: 0, length: storage.length)) { token in
+          guard let range = Range(token.range, in: result) else { return }
+          result[range].foregroundColor = Color(nsColor: storage.colour(for: token))
+        }
+      }
+      return result
     }
 
     var body: some View {
@@ -188,7 +223,11 @@ final class CompletionPanel: NSPanel {
             if let selectedCompletion = (viewState.completions.items.first{ $0.id == viewState.selection }) {
               ScrollView {
                 HStack {
-                  AnyView(selectedCompletion.documentationView)
+                  if let code = selectedCompletion.documentationCode {
+                    codePreview(code)
+                  } else {
+                    AnyView(selectedCompletion.documentationView)
+                  }
                   Spacer()
                 }
                 .padding([.top, .bottom], 2)
@@ -236,16 +275,7 @@ final class CompletionPanel: NSPanel {
 
       } else if event.keyCode == keyCodeReturn || event.keyCode == keyCodeTab {
 
-        // Commit to current completion
-        if let selectedCompletion = (window.viewState.completions.items.first{ $0.id == window.viewState.selection }) {
-
-          window.progressHandler?(.completion(selectedCompletion))
-
-        } else {
-
-          window.progressHandler?(.cancel)
-
-        }
+        window.acceptCompletion(id: window.viewState.selection)
 
       } else if event.keyCode == keyCodeESC {
 
@@ -347,6 +377,15 @@ final class CompletionPanel: NSPanel {
     super.close()
   }
 
+  /// Commits the current item for both keyboard acceptance and a double-clicked list row.
+  func acceptCompletion(id: Int?) {
+    guard let item = viewState.completions.items.first(where: { $0.id == id }) else {
+      progressHandler?(.cancel)
+      return
+    }
+    progressHandler?(.completion(item))
+  }
+
   /// Set a list of completions and ensure that the completion panel is shown if the completion list is non-empty.
   ///
   /// - Parameters:
@@ -355,6 +394,8 @@ final class CompletionPanel: NSPanel {
   ///       completed. If no `rect` is provided, it is assumed that the last provided one is still valid. The
   ///       rectangle is in screen coordinates.
   ///   - explicitTrigger: The completion computation was explicitly triggered.
+  ///   - language: The active editor configuration used for code previews.
+  ///   - theme: The active editor palette and font used for code previews.
   ///   - handler: Closure used to report progress in the completion interaction back to the code view.
   ///
   /// The completion panel gets aligned such that `rect` leading aligns with the completion labels in the completion
@@ -363,6 +404,8 @@ final class CompletionPanel: NSPanel {
   func set(completions: Completions,
            anchoredAt screenRect: CGRect? = nil,
            explicitTrigger: Bool,
+           language: LanguageConfiguration = .none,
+           theme: Theme = .defaultLight,
            handler: @escaping (CompletionProgress) -> Void)
   {
     // Cancel any still running reolve task before updating the completions that are being resolved; otherwise, we can
@@ -389,7 +432,9 @@ final class CompletionPanel: NSPanel {
     if completions.items.isEmpty && !explicitTrigger { close() }
     else {
 
-      hostingView.rootView = CompletionView(viewState: self.viewState)
+      hostingView.rootView = CompletionView(viewState: self.viewState, language: language, theme: theme) { [weak self] id in
+        self?.acceptCompletion(id: id)
+      }
       if !isVisible {
 
         makeKeyAndOrderFront(nil)
@@ -547,7 +592,9 @@ extension CodeView {
 
     completionPanel.set(completions: completions, 
                         anchoredAt: firstRect(forCharacterRange: range, actualRange: nil),
-                        explicitTrigger: explicitTrigger) {
+                        explicitTrigger: explicitTrigger,
+                        language: language,
+                        theme: theme) {
       [weak self] completionProgress in
 
       switch completionProgress {

@@ -66,6 +66,9 @@ public struct Completions {
     ///
     public let documentationView: any View
 
+    /// Optional code to render in the detail pane using the active editor language and theme.
+    public let documentationCode: String?
+
     /// Whether this item ought to be selected in the list of possible completions. (Only one completion in a list of
     /// completions ought to have this flag set.)
     ///
@@ -109,11 +112,13 @@ public struct Completions {
                 insertRange: NSRange?,
                 commitCharacters: [Character],
                 placeholders: [NSRange] = [],
+                documentationCode: String? = nil,
                 refine: @escaping (() async throws -> Completion?))
     {
       self.id                = id
       self.rowView           = rowView
       self.documentationView = documentationView
+      self.documentationCode = documentationCode
       self.selected          = selected
       self.sortText          = sortText
       self.filterText        = filterText

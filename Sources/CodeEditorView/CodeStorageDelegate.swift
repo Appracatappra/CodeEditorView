@@ -155,7 +155,10 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
 
   /// Language service for this document if available.
   ///
-  var languageService: LanguageService? { language.languageService }
+  var languageService: LanguageService? { isPreview ? nil : language.languageService }
+
+  /// A code preview shares tokenisation without doing editor-specific work or opening a language service.
+  private let isPreview: Bool
 
   /// Hook to propagate changes to the text store upwards in the view hierarchy.
   ///
@@ -207,7 +210,8 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
 
   // MARK: Initialisers
 
-  init(with language: LanguageConfiguration, setText: @escaping (String) -> Void) {
+  init(with language: LanguageConfiguration, isPreview: Bool = false, setText: @escaping (String) -> Void) {
+    self.isPreview = isPreview
     self.language  = language
     self.tokeniser = Tokeniser(for: language.tokenDictionary,
                                caseInsensitiveReservedIdentifiers: language.caseInsensitiveReservedIdentifiers)
@@ -308,7 +312,7 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
 
     // If a single character was added, process token-level completion steps (and remember that we are processing a
     // one character addition).
-    processingOneCharacterAddition = delta == 1 && editedRange.length == 1
+    processingOneCharacterAddition = !isPreview && delta == 1 && editedRange.length == 1
     var editedRange = editedRange
     var delta       = delta
     if processingOneCharacterAddition {
@@ -340,6 +344,8 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
     if visualDebugging {
       textStorage.addAttribute(.backgroundColor, value: visualDebuggingEditedColour, range: editedRange)
     }
+
+    guard !isPreview else { return }
 
     didEditCharacters?(editedRange, delta)
 
