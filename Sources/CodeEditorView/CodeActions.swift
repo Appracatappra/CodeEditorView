@@ -132,7 +132,7 @@ public enum CompletionProgress {
 
   /// Completion selected and the range it replaces if available.
   ///
-  case completion(String, NSRange?)
+  case completion(Completions.Completion)
 
   /// Addtional keystroke to refine the search.
   ///
@@ -234,12 +234,12 @@ final class CompletionPanel: NSPanel {
         // Pass arrow keys to the panel view
         super.keyDown(with: event)
 
-      } else if event.keyCode == keyCodeReturn {
+      } else if event.keyCode == keyCodeReturn || event.keyCode == keyCodeTab {
 
         // Commit to current completion
         if let selectedCompletion = (window.viewState.completions.items.first{ $0.id == window.viewState.selection }) {
 
-          window.progressHandler?(.completion(selectedCompletion.insertText, selectedCompletion.insertRange))
+          window.progressHandler?(.completion(selectedCompletion))
 
         } else {
 
@@ -457,6 +457,71 @@ final class CompletionPanel: NSPanel {
 
 extension CodeView {
 
+  /// Select the first field only after the text view has accepted the completion edit.
+  func beginCompletionPlaceholders(_ ranges: [NSRange], insertedText: String, at location: Int) {
+    guard !ranges.isEmpty, let storage = textStorage else { return }
+    let insertedLength = insertedText.utf16.count
+    let insertion = NSRange(location: location, length: insertedLength)
+    guard insertion.upperBound <= storage.length,
+          (storage.string as NSString).substring(with: insertion) == insertedText,
+          ranges.allSatisfy({
+            $0.location >= 0 && $0.location <= insertedLength
+              && $0.length >= 0 && $0.length <= insertedLength - $0.location
+              && Range($0, in: insertedText) != nil
+          }),
+          zip(ranges, ranges.dropFirst()).allSatisfy({ $0.upperBound <= $1.location })
+    else { return }
+    completionPlaceholders = ranges.map { NSRange(location: location + $0.location, length: $0.length) }
+    completionPlaceholders.append(NSRange(location: insertion.upperBound, length: 0))
+    selectCompletionPlaceholder(completionPlaceholders[0])
+  }
+
+  /// Updates the active field and shifts following fields after an edit within the active field.
+  func updateCompletionPlaceholders(after edit: NSRange, lengthDelta: Int) {
+    guard let active = completionPlaceholders.first else { return }
+    let oldLength = edit.length - lengthDelta
+    guard undoManager?.isUndoing != true, undoManager?.isRedoing != true,
+          edit.location >= active.location, oldLength >= 0,
+          edit.location + oldLength <= active.upperBound
+    else {
+      completionPlaceholders.removeAll()
+      return
+    }
+    completionPlaceholders[0].length += lengthDelta
+    for index in completionPlaceholders.indices.dropFirst() {
+      completionPlaceholders[index].location += lengthDelta
+    }
+  }
+
+  /// Advances to the next field or places the caret at the end of the inserted text.
+  func advanceCompletionPlaceholder() -> Bool {
+    guard let active = completionPlaceholders.first else { return false }
+    let selection = selectedRange()
+    guard selection.location >= active.location, selection.upperBound <= active.upperBound else {
+      completionPlaceholders.removeAll()
+      return false
+    }
+    completionPlaceholders.removeFirst()
+    guard let next = completionPlaceholders.first else { return false }
+    if completionPlaceholders.count == 1 { completionPlaceholders.removeAll() }
+    selectCompletionPlaceholder(next)
+    return true
+  }
+
+  /// Ends the session when the user moves the caret outside the active field.
+  func endCompletionIfSelectionLeftPlaceholder() {
+    guard let active = completionPlaceholders.first else { return }
+    let selection = selectedRange()
+    if selectedRanges.count != 1 || selection.location < active.location || selection.upperBound > active.upperBound {
+      completionPlaceholders.removeAll()
+    }
+  }
+
+  private func selectCompletionPlaceholder(_ range: NSRange) {
+    setSelectedRange(range)
+    scrollRangeToVisible(range)
+  }
+
   /// Cancel pending results and discard the current insertion callback.
   @MainActor
   func dismissCompletions() {
@@ -490,16 +555,17 @@ extension CodeView {
       case .cancel:
         self?.dismissCompletions()
 
-      case .completion(let insertText, let insertRange):
+      case .completion(let item):
         guard let self else { return }
-        let replacement = insertRange ?? range
+        let replacement = item.insertRange ?? range
         if isCurrent(), let length = textStorage?.length,
            replacement.location >= 0, replacement.location <= length,
            replacement.length >= 0, replacement.length <= length - replacement.location
         {
           breakUndoCoalescing()
-          self.insertText(insertText, replacementRange: replacement)
+          self.insertText(item.insertText, replacementRange: replacement)
           breakUndoCoalescing()
+          beginCompletionPlaceholders(item.placeholders, insertedText: item.insertText, at: replacement.location)
         }
         dismissCompletions()
 
@@ -516,7 +582,7 @@ extension CodeView {
   ///   - explicitTrigger: The completion computation was explicitly triggered.
   ///
   func computeAndShowCompletions(at location: Int, explicitTrigger: Bool) async throws {
-    guard isEditable, !hasMarkedText(), let languageService = optLanguageService,
+    guard completionPlaceholders.isEmpty, isEditable, !hasMarkedText(), let languageService = optLanguageService,
           selectedRanges == [NSValue(range: NSRange(location: location, length: 0))]
     else { return }
 
@@ -608,7 +674,7 @@ extension CodeView {
     completionTask?.cancel()
 
     let withinComment = codeStorageDelegate.lineMap.isWithinComment(range: NSRange(location: range.max, length: 0))
-    if isEditable && range.length > 0 && !withinComment
+    if completionPlaceholders.isEmpty && isEditable && range.length > 0 && !withinComment
         && (codeStorageDelegate.processingOneCharacterAddition || completionPanel.isVisible)
         && rangeContentsWarrantsAutoCompletion()
     {

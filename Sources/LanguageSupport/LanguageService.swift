@@ -83,6 +83,9 @@ public struct Completions {
     ///
     public let insertText: String
 
+    /// Non-overlapping editable ranges in `insertText`, in source order and measured in UTF-16 code units.
+    public let placeholders: [NSRange]
+
     /// The range of the characters that are to be replaced by this completion if available.
     ///
     public let insertRange: NSRange?
@@ -105,6 +108,7 @@ public struct Completions {
                 insertText: String,
                 insertRange: NSRange?,
                 commitCharacters: [Character],
+                placeholders: [NSRange] = [],
                 refine: @escaping (() async throws -> Completion?))
     {
       self.id                = id
@@ -114,6 +118,7 @@ public struct Completions {
       self.sortText          = sortText
       self.filterText        = filterText
       self.insertText        = insertText
+      self.placeholders      = placeholders
       self.insertRange       = insertRange
       self.commitCharacters  = commitCharacters
       self.refine            = refine

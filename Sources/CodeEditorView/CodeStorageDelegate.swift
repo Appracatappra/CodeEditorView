@@ -252,6 +252,9 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
   }
 
 
+  /// Reports character edits after any paired characters have been inserted.
+  var didEditCharacters: ((NSRange, Int) -> Void)?
+
   // MARK: Delegate methods
 
   func textStorage(_ textStorage: NSTextStorage,
@@ -337,6 +340,8 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
     if visualDebugging {
       textStorage.addAttribute(.backgroundColor, value: visualDebuggingEditedColour, range: editedRange)
     }
+
+    didEditCharacters?(editedRange, delta)
 
     // MARK: [Note Propagating text changes into SwiftUI]
     // We need to trigger the propagation of text changes via the binding passed to the `CodeEditor` view here and *not*

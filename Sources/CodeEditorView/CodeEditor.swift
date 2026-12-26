@@ -858,6 +858,7 @@ extension CodeEditor: NSViewRepresentable {
 
     if codeView.isEditable == isReadOnly {
       codeView.dismissCompletions()
+      codeView.completionPlaceholders.removeAll()
       codeView.isEditable = !isReadOnly
       codeView.isSelectable = true
     }
@@ -872,6 +873,7 @@ extension CodeEditor: NSViewRepresentable {
                                        setInfo: definitiveSetInfo)
     if text != codeView.string {  // Hoping for the string comparison fast path...
       codeView.dismissCompletions()
+      codeView.completionPlaceholders.removeAll()
 
       if language.languageService !== codeView.language.languageService {
         (codeView.optCodeStorage?.delegate as? CodeStorageDelegate)?.skipNextChangeNotificationToLanguageService = true
@@ -905,6 +907,7 @@ extension CodeEditor: NSViewRepresentable {
     // Equality on language configurations implies the same name and the same language service.
     if language != codeView.language {
       codeView.dismissCompletions()
+      codeView.completionPlaceholders.removeAll()
 
       let languageServiceChanged = language.languageService !== codeView.language.languageService
       codeView.language                 = language

@@ -503,6 +503,9 @@ final class CodeView: NSTextView {
   ///
   var completionTask: Task<(), Error>?
 
+  /// Pending snippet fields, starting with the active field and ending at the exit caret.
+  var completionPlaceholders: [NSRange] = []
+
   /// KVO observations that need to be retained.
   ///
   var observations: [NSKeyValueObservation] = []
@@ -597,6 +600,10 @@ final class CodeView: NSTextView {
 
     // Add a text storage delegate that maintains a line map
     codeStorage.delegate = codeStorageDelegate
+    codeStorageDelegate.didEditCharacters = { [weak self] range, delta in
+      self?.updateCompletionPlaceholders(after: range, lengthDelta: delta)
+    }
+
 
     // Create the main gutter view
     let gutterView = GutterView(frame: CGRect.zero,
@@ -709,6 +716,7 @@ final class CodeView: NSTextView {
                                                object: self,
                                                queue: .main) { [weak self] _ in
 
+        self?.endCompletionIfSelectionLeftPlaceholder()
         self?.infoPopover?.close()
       }
 

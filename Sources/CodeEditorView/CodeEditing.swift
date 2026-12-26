@@ -141,7 +141,9 @@ extension CodeView {
 
     let noModifiers = event.modifierFlags.intersection([.shift, .control, .option, .command]) == []
     if isEditable && event.keyCode == keyCodeTab && noModifiers {
-      insertTab()
+      if !advanceCompletionPlaceholder() { insertTab() }
+    } else if event.keyCode == keyCodeESC && noModifiers && !completionPlaceholders.isEmpty {
+      completionPlaceholders.removeAll()
     } else if isEditable && event.keyCode == keyCodeReturn && noModifiers {
       insertReturn()
     } else {
