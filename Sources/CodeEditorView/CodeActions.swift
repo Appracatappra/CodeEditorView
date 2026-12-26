@@ -457,6 +457,14 @@ final class CompletionPanel: NSPanel {
 
 extension CodeView {
 
+  /// Cancel pending results and discard the current insertion callback.
+  @MainActor
+  func dismissCompletions() {
+    completionTask?.cancel()
+    completionPanel.progressHandler = nil
+    if completionPanel.isVisible { completionPanel.close() }
+  }
+
   /// Sets a new list of completions and positions the completions panel such that it aligned with the given character
   /// range.
   ///
@@ -465,8 +473,12 @@ extension CodeView {
   ///   - range: The characters range at whose leading edge the completion panel is to be aligned.
   ///   - explicitTrigger: The completion computation was explicitly triggered.
   ///
+  ///   - isCurrent: Whether the editor still matches the context used for these completions.
   @MainActor
-  func show(completions: Completions, for range: NSRange, explicitTrigger: Bool) {
+  func show(completions: Completions,
+            for range: NSRange,
+            explicitTrigger: Bool,
+            isCurrent: @escaping () -> Bool) {
 
     completionPanel.set(completions: completions, 
                         anchoredAt: firstRect(forCharacterRange: range, actualRange: nil),
@@ -476,14 +488,20 @@ extension CodeView {
       switch completionProgress {
 
       case .cancel:
-        self?.completionPanel.progressHandler = nil
-        self?.completionPanel.close()
+        self?.dismissCompletions()
 
       case .completion(let insertText, let insertRange):
-        // FIXME: Using `range` when there is no `insertRange` is dangerous. It requires `rangeForUserCompletion` to match what the LSP service regards as the word prefix. Better would be to scan the code storage for the prefix of `insertText`.
-        if self?.isEditable == true { self?.insertText(insertText, replacementRange: insertRange ?? range) }
-        self?.completionPanel.progressHandler = nil
-        self?.completionPanel.close()
+        guard let self else { return }
+        let replacement = insertRange ?? range
+        if isCurrent(), let length = textStorage?.length,
+           replacement.location >= 0, replacement.location <= length,
+           replacement.length >= 0, replacement.length <= length - replacement.location
+        {
+          breakUndoCoalescing()
+          self.insertText(insertText, replacementRange: replacement)
+          breakUndoCoalescing()
+        }
+        dismissCompletions()
 
       case .input(let event):
         self?.interpretKeyEvents([event])
@@ -498,15 +516,25 @@ extension CodeView {
   ///   - explicitTrigger: The completion computation was explicitly triggered.
   ///
   func computeAndShowCompletions(at location: Int, explicitTrigger: Bool) async throws {
-    guard isEditable, let languageService = optLanguageService else { return }
+    guard isEditable, !hasMarkedText(), let languageService = optLanguageService,
+          selectedRanges == [NSValue(range: NSRange(location: location, length: 0))]
+    else { return }
+
+    let source = string
+    let selection = selectedRanges
+    let isCurrent = { [weak self, weak languageService] in
+      guard let self, let languageService else { return false }
+      return self.window != nil && self.isEditable && !self.hasMarkedText()
+        && self.optLanguageService === languageService && self.selectedRanges == selection && self.string == source
+    }
 
     do {
 
       let reason: CompletionTriggerReason = if completionPanel.isKeyWindow { .incomplete } else { .standard },
           completions                     = try await languageService.completions(at: location, reason: reason)
       try Task.checkCancellation()   // may have been cancelled in the meantime due to further user action
-      guard isEditable else { return }
-      show(completions: completions, for: rangeForUserCompletion, explicitTrigger: explicitTrigger)
+      guard isCurrent() else { return }
+      show(completions: completions, for: rangeForUserCompletion, explicitTrigger: explicitTrigger, isCurrent: isCurrent)
 
     } catch let error { logger.trace("Completion action failed: \(error.localizedDescription)") }
   }
@@ -580,7 +608,8 @@ extension CodeView {
     completionTask?.cancel()
 
     let withinComment = codeStorageDelegate.lineMap.isWithinComment(range: NSRange(location: range.max, length: 0))
-    if range.length > 0 && !withinComment && codeStorageDelegate.processingOneCharacterAddition
+    if isEditable && range.length > 0 && !withinComment
+        && (codeStorageDelegate.processingOneCharacterAddition || completionPanel.isVisible)
         && rangeContentsWarrantsAutoCompletion()
     {
 
@@ -595,11 +624,8 @@ extension CodeView {
         try await computeAndShowCompletions(at: range.max, explicitTrigger: false)
       }
 
-    } else if range.length == 0 && completionPanel.isKeyWindow {
-
-      // If the incomplete word get deleted, while the panel is open, close it
-      completionPanel.close()
-
+    } else {
+      dismissCompletions()
     }
   }
 

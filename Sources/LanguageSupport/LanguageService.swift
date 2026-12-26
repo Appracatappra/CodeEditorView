@@ -241,6 +241,9 @@ public protocol LanguageService: AnyObject {
 
 
   // MARK: Diagnostics
+  /// Whether the service supplies diagnostic messages for the editor.
+  var publishesDiagnostics: Bool { get }
+
 
   /// Notifies the code editor about a new set of diagnoistic messages. A new set replaces the previous set (merging
   /// happens server-side, not client-side).
@@ -313,6 +316,8 @@ public protocol LanguageService: AnyObject {
 }
 
 extension LanguageService {
+  public var publishesDiagnostics: Bool { true }
+
   
   /// Close the document and retract all diagnostics.
   ///

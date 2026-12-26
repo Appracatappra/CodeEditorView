@@ -857,6 +857,7 @@ extension CodeEditor: NSViewRepresentable {
     codeView.breakUndoCoalescing()
 
     if codeView.isEditable == isReadOnly {
+      codeView.dismissCompletions()
       codeView.isEditable = !isReadOnly
       codeView.isSelectable = true
     }
@@ -870,6 +871,7 @@ extension CodeEditor: NSViewRepresentable {
                                        setAction: definitiveSetActions,
                                        setInfo: definitiveSetInfo)
     if text != codeView.string {  // Hoping for the string comparison fast path...
+      codeView.dismissCompletions()
 
       if language.languageService !== codeView.language.languageService {
         (codeView.optCodeStorage?.delegate as? CodeStorageDelegate)?.skipNextChangeNotificationToLanguageService = true
@@ -886,6 +888,7 @@ extension CodeEditor: NSViewRepresentable {
     }
     if codeView.lastMessages != messages { codeView.update(messages: messages) }
     if selections != codeView.selectedRanges {
+      codeView.dismissCompletions()
       codeView.selectedRanges = selections
       if let codeStorageDelegate = codeView.optCodeStorage?.delegate as? CodeStorageDelegate
       {
@@ -901,6 +904,7 @@ extension CodeEditor: NSViewRepresentable {
     if indentationConfiguration != codeView.indentation { codeView.indentation = indentationConfiguration }
     // Equality on language configurations implies the same name and the same language service.
     if language != codeView.language {
+      codeView.dismissCompletions()
 
       let languageServiceChanged = language.languageService !== codeView.language.languageService
       codeView.language                 = language
@@ -925,6 +929,10 @@ extension CodeEditor: NSViewRepresentable {
     context.coordinator.reveal(scrollRequest, in: codeView) { [weak coordinator = context.coordinator, weak scrollView] in
       if let scrollView { coordinator?.scrollPositionDidChange(scrollView) }
     }
+  }
+
+  public static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
+    (scrollView.documentView as? CodeView)?.dismissCompletions()
   }
 
   public func makeCoordinator() -> Coordinator {

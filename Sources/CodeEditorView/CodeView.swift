@@ -732,13 +732,15 @@ final class CodeView: NSTextView {
     if let languageService = codeStorageDelegate.languageService {
 
       // Report diagnostic messages as they come in.
-      diagnosticsCancellable = languageService.diagnostics
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self] messages in
+      if languageService.publishesDiagnostics {
+        diagnosticsCancellable = languageService.diagnostics
+          .receive(on: DispatchQueue.main)
+          .sink { [weak self] messages in
 
-          self?.setMessages(messages)
-          self?.update(messages: messages)
-        }
+            self?.setMessages(messages)
+            self?.update(messages: messages)
+          }
+      }
 
       eventsCancellable = languageService.events
         .receive(on: DispatchQueue.main)
