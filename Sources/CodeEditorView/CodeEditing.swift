@@ -140,9 +140,9 @@ extension CodeView {
   override public func keyDown(with event: NSEvent) {
 
     let noModifiers = event.modifierFlags.intersection([.shift, .control, .option, .command]) == []
-    if event.keyCode == keyCodeTab && noModifiers {
+    if isEditable && event.keyCode == keyCodeTab && noModifiers {
       insertTab()
-    } else if event.keyCode == keyCodeReturn && noModifiers {
+    } else if isEditable && event.keyCode == keyCodeReturn && noModifiers {
       insertReturn()
     } else {
       super.keyDown(with: event)
@@ -274,6 +274,7 @@ extension CodeView {
   /// Shift all lines that are part of the current selection one indentation level to the left or right.
   ///
   func shiftLeftOrRight(doShiftLeft: Bool) {
+    guard isEditable else { return }
     guard let textContentStorage  = optTextContentStorage,
           let codeStorage         = optCodeStorage,
           let codeStorageDelegate = codeStorage.delegate as? CodeStorageDelegate
@@ -362,6 +363,7 @@ extension CodeView {
   ///    commented. In the latter case, uncomment all commented lines.
   ///
   func comment() {
+    guard isEditable else { return }
     guard let textContentStorage  = optTextContentStorage,
           let codeStorage         = optCodeStorage,
           let codeStorageDelegate = codeStorage.delegate as? CodeStorageDelegate
@@ -502,6 +504,7 @@ extension CodeView {
   }
 
   func duplicate() {
+    guard isEditable else { return }
     guard let textContentStorage  = optTextContentStorage,
           let codeStorage         = optCodeStorage,
           let codeStorageDelegate = codeStorage.delegate as? CodeStorageDelegate
@@ -537,6 +540,7 @@ extension CodeView {
   /// Indent all lines currently selected.
   ///
   func reindent() {
+    guard isEditable else { return }
     guard let textContentStorage = optTextContentStorage else { return }
 
     textContentStorage.performEditingTransaction {
@@ -639,6 +643,7 @@ extension CodeView {
   /// * If the selection spans multiple lines, the lines are always indented.
   ///
   @objc func insertTab() {
+    guard isEditable else { return }
 
     guard let textContentStorage  = optTextContentStorage,
           let codeStorage         = optCodeStorage,
@@ -704,6 +709,7 @@ extension CodeView {
   }
 
   func insertReturn () {
+    guard isEditable else { return }
 
     guard let textContentStorage  = optTextContentStorage,
           let codeStorage         = optCodeStorage,

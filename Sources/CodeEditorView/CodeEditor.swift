@@ -50,6 +50,26 @@ public struct CodeEditor {
     }
   }
 
+  /// A one-time request to reveal text without changing the selection.
+  public struct ScrollRequest {
+    fileprivate enum Target {
+      case range(NSRange)
+      case line(Int)
+    }
+
+    fileprivate let id = UUID()
+    fileprivate let target: Target
+
+    /// Reveals a range expressed in UTF-16 offsets.
+    public init(range: NSRange) { target = .range(range) }
+
+    /// Reveals the start of a zero-based logical line.
+    public init(line: Int) { target = .line(line) }
+  }
+
+  private let isReadOnly: Bool
+  private let scrollRequest: ScrollRequest?
+
   let language:            LanguageConfiguration
   let layout:              LayoutConfiguration?
   let breakUndoCoalescing: PassthroughSubject<(), Never>?
@@ -103,6 +123,8 @@ public struct CodeEditor {
     self._position           = position
     self._messages           = messages
     self.language            = language
+    self.isReadOnly          = false
+    self.scrollRequest       = nil
     self.layout              = layout
     self.breakUndoCoalescing = breakUndoCoalescing
     self.setActionsParam     = setActions.flatMap{ SetActions($0) }
@@ -120,17 +142,23 @@ public struct CodeEditor {
   ///   - language: Language configuration for highlighting and similar.
   ///   - breakUndoCoalescing: Trigger indicating when to break undo coalescing to avoid coalescing undos across
   ///       saves.
+  ///   - isReadOnly: Disallows user edits while preserving text selection and scrolling.
+  ///   - scrollRequest: A request to reveal text. Create a new request for each navigation.
   ///
   public init(text:                Binding<String>,
               position:            Binding<Position>,
               messages:            Binding<Set<TextLocated<Message>>>,
               language:            LanguageConfiguration = .none,
-              breakUndoCoalescing: PassthroughSubject<(), Never>? = nil)
+              breakUndoCoalescing: PassthroughSubject<(), Never>? = nil,
+              isReadOnly:          Bool = false,
+              scrollRequest:       ScrollRequest? = nil)
   {
     self._text               = text
     self._position           = position
     self._messages           = messages
     self.language            = language
+    self.isReadOnly          = isReadOnly
+    self.scrollRequest       = scrollRequest
     self.layout              = nil
     self.breakUndoCoalescing = breakUndoCoalescing
     self.setActionsParam     = nil
@@ -150,6 +178,41 @@ public struct CodeEditor {
     /// being updated, and hence, whether state updates ought to be avoided or delayed.
     ///
     fileprivate var updatingView = false
+
+    private var scrollRequestID: UUID?
+
+    @MainActor
+    fileprivate func reveal(_ request: ScrollRequest?, in codeView: CodeView, didScroll: @escaping () -> Void) {
+      guard scrollRequestID != request?.id else { return }
+      scrollRequestID = request?.id
+      guard let request else { return }
+
+      // Scroll after the representable update so native scroll callbacks can update the position binding.
+      DispatchQueue.main.async { [weak self, weak codeView] in
+        guard self?.scrollRequestID == request.id,
+              let codeView,
+              let storage = codeView.optCodeStorage
+        else { return }
+
+        let range: NSRange
+        switch request.target {
+        case .range(let requestedRange):
+          guard requestedRange.location >= 0, requestedRange.location <= storage.length,
+                requestedRange.length >= 0, requestedRange.length <= storage.length - requestedRange.location
+          else { return }
+          range = requestedRange
+        case .line(let line):
+          guard let delegate = storage.delegate as? CodeStorageDelegate,
+                let entry = delegate.lineMap.lookup(line: line)
+          else { return }
+          range = NSRange(location: entry.range.location, length: 0)
+        }
+
+        codeView.scrollRangeToVisible(range)
+        didScroll()
+      }
+    }
+
 
     /// The current set of code actions, which, on setting, are immediately propagated to the context.
     ///
@@ -576,6 +639,11 @@ extension CodeEditor: UIViewRepresentable {
       context.coordinator.updatingView = false
     }
 
+    if codeView.isEditable == isReadOnly {
+      codeView.isEditable = !isReadOnly
+      codeView.isSelectable = true
+    }
+
     let theme     = context.environment.codeEditorTheme,
         selection = position.selections.first ?? .zero
 
@@ -618,6 +686,10 @@ extension CodeEditor: UIViewRepresentable {
     if language != codeView.language {
       codeView.language                 = language
       context.coordinator.info.language = language.name
+    }
+
+    context.coordinator.reveal(scrollRequest, in: codeView) { [weak coordinator = context.coordinator, weak textView] in
+      if let textView { coordinator?.scrollPositionDidChange(textView) }
     }
   }
 
@@ -784,6 +856,11 @@ extension CodeEditor: NSViewRepresentable {
 
     codeView.breakUndoCoalescing()
 
+    if codeView.isEditable == isReadOnly {
+      codeView.isEditable = !isReadOnly
+      codeView.isSelectable = true
+    }
+
     let theme      = context.environment.codeEditorTheme,
         selections = position.selections.map{ NSValue(range: $0) }
 
@@ -843,6 +920,10 @@ extension CodeEditor: NSViewRepresentable {
           }
 
       }
+    }
+
+    context.coordinator.reveal(scrollRequest, in: codeView) { [weak coordinator = context.coordinator, weak scrollView] in
+      if let scrollView { coordinator?.scrollPositionDidChange(scrollView) }
     }
   }
 

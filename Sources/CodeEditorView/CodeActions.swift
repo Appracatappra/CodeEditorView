@@ -481,7 +481,7 @@ extension CodeView {
 
       case .completion(let insertText, let insertRange):
         // FIXME: Using `range` when there is no `insertRange` is dangerous. It requires `rangeForUserCompletion` to match what the LSP service regards as the word prefix. Better would be to scan the code storage for the prefix of `insertText`.
-        self?.insertText(insertText, replacementRange: insertRange ?? range)
+        if self?.isEditable == true { self?.insertText(insertText, replacementRange: insertRange ?? range) }
         self?.completionPanel.progressHandler = nil
         self?.completionPanel.close()
 
@@ -498,13 +498,14 @@ extension CodeView {
   ///   - explicitTrigger: The completion computation was explicitly triggered.
   ///
   func computeAndShowCompletions(at location: Int, explicitTrigger: Bool) async throws {
-    guard let languageService = optLanguageService else { return }
+    guard isEditable, let languageService = optLanguageService else { return }
 
     do {
 
       let reason: CompletionTriggerReason = if completionPanel.isKeyWindow { .incomplete } else { .standard },
           completions                     = try await languageService.completions(at: location, reason: reason)
       try Task.checkCancellation()   // may have been cancelled in the meantime due to further user action
+      guard isEditable else { return }
       show(completions: completions, for: rangeForUserCompletion, explicitTrigger: explicitTrigger)
 
     } catch let error { logger.trace("Completion action failed: \(error.localizedDescription)") }
