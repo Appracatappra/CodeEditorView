@@ -128,6 +128,9 @@ final class CodeView: UITextView {
   ///
   var indentation: CodeEditor.IndentationConfiguration = .standard
 
+  var delimiterConfiguration: CodeEditor.DelimiterPairingConfiguration?
+  var delimiterPairing = DelimiterPairing()
+
   /// Hook to propagate message sets upwards in the view hierarchy.
   ///
   let setMessages: (Set<TextLocated<Message>>) -> Void
@@ -220,6 +223,10 @@ final class CodeView: UITextView {
 
     // Add a text storage delegate that maintains a line map
     codeStorage.delegate = codeStorageDelegate
+    codeStorageDelegate.didEditCharacters = { [weak self] range, delta in
+      self?.delimiterPairing.didEdit(range, delta: delta)
+    }
+
 
     // Add a gutter view
     let gutterView  = GutterView(frame: .zero,
@@ -334,6 +341,11 @@ final class CodeViewDelegate: NSObject, UITextViewDelegate {
 
   // MARK: -
   // MARK: UITextViewDelegate protocol
+
+  func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+    guard let codeView = textView as? CodeView else { return true }
+    return !codeView.handleDelimiterEdit(in: range, replacement: text)
+  }
 
   func textViewDidChange(_ textView: UITextView) { textDidChange?(textView) }
 
@@ -470,6 +482,9 @@ final class CodeView: NSTextView {
   /// The current indentation configuration.
   ///
   var indentation: CodeEditor.IndentationConfiguration = .standard
+
+  var delimiterConfiguration: CodeEditor.DelimiterPairingConfiguration?
+  var delimiterPairing = DelimiterPairing()
 
   /// Hook to propagate message sets upwards in the view hierarchy.
   ///
@@ -609,6 +624,7 @@ final class CodeView: NSTextView {
       self.automaticCompletionEdit = self.completionPlaceholders.isEmpty && range.length == 1 && delta == 1
         ? range : nil
       self.updateCompletionPlaceholders(after: range, lengthDelta: delta)
+      self.delimiterPairing.didEdit(range, delta: delta)
     }
 
 
@@ -828,6 +844,11 @@ final class CodeViewDelegate: NSObject, NSTextViewDelegate {
   var selectionDidChange: ((NSTextView) -> ())?
 
   // MARK: NSTextViewDelegate protocol
+
+  func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+    guard let codeView = textView as? CodeView, let text else { return true }
+    return !codeView.handleDelimiterEdit(in: range, replacement: text)
+  }
 
   func textView(_ textView: NSTextView,
                 willChangeSelectionFromCharacterRanges oldSelectedCharRanges: [NSValue],

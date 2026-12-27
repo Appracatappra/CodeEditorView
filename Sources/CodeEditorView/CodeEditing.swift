@@ -145,7 +145,7 @@ extension CodeView {
     } else if event.keyCode == keyCodeESC && noModifiers && !completionPlaceholders.isEmpty {
       completionPlaceholders.removeAll()
     } else if isEditable && event.keyCode == keyCodeReturn && noModifiers {
-      insertReturn()
+      if !handleDelimiterEdit(in: selectedRange(), replacement: "\n") { insertReturn() }
     } else {
       super.keyDown(with: event)
     }

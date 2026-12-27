@@ -82,6 +82,7 @@ public struct CodeEditor {
 
   @Environment(\.codeEditorLayoutConfiguration)      private var layoutConfiguration
   @Environment(\.codeEditorIndentationConfiguration) private var indentationConfiguration
+  @Environment(\.codeEditorDelimiterPairing) private var delimiterPairing
   @Environment(\.codeEditorSetActions)               private var setActions
   @Environment(\.codeEditorSetInfo)                  private var setInfo
 
@@ -450,6 +451,9 @@ extension CodeEditor {
     /// Display completions for the partial word in front of the selection.
     ///
     public var completions: (() -> Void)?
+
+    /// Wrap the selection in the configured block keywords.
+    public var wrapInBlockKeywords: (() -> Void)?
   }
 }
 
@@ -627,7 +631,8 @@ extension CodeEditor: UIViewRepresentable {
     // Set the initial actions
     //
     // NB: It is important that the actions don't capture the code view strongly.
-    context.coordinator.actions = Actions(info: { [weak codeView] in codeView?.infoAction() })
+    context.coordinator.actions = Actions(info: { [weak codeView] in codeView?.infoAction() },
+                                          wrapInBlockKeywords: { [weak codeView] in codeView?.wrapSelectionInBlockKeywords() })
 
     return codeView
   }
@@ -639,6 +644,7 @@ extension CodeEditor: UIViewRepresentable {
       context.coordinator.updatingView = false
     }
 
+    codeView.configureDelimiterPairing(delimiterPairing)
     if codeView.isEditable == isReadOnly {
       codeView.isEditable = !isReadOnly
       codeView.isSelectable = true
@@ -653,6 +659,7 @@ extension CodeEditor: UIViewRepresentable {
                                        setAction: definitiveSetActions,
                                        setInfo: definitiveSetInfo)
     if text != codeView.text {  // Hoping for the string comparison fast path...
+      codeView.delimiterPairing.reset()
 
       if language.languageService !== codeView.language.languageService {
         (codeView.optCodeStorage?.delegate as? CodeStorageDelegate)?.skipNextChangeNotificationToLanguageService = true
@@ -831,7 +838,8 @@ extension CodeEditor: NSViewRepresentable {
     // NB: It is important that the actions don't capture the code view strongly.
     context.coordinator.actions = Actions(language: Actions.Language(name: language.name),
                                           info: { [weak codeView] in codeView?.infoAction() },
-                                          completions: { [weak codeView] in codeView?.completionAction() })
+                                          completions: { [weak codeView] in codeView?.completionAction() },
+                                          wrapInBlockKeywords: { [weak codeView] in codeView?.wrapSelectionInBlockKeywords() })
 
     let coordinator = context.coordinator
     if let extraActions = codeView.optLanguageService?.extraActions.value {
@@ -856,6 +864,7 @@ extension CodeEditor: NSViewRepresentable {
 
     codeView.breakUndoCoalescing()
 
+    codeView.configureDelimiterPairing(delimiterPairing)
     if codeView.isEditable == isReadOnly {
       codeView.dismissCompletions()
       codeView.completionPlaceholders.removeAll()
@@ -872,6 +881,7 @@ extension CodeEditor: NSViewRepresentable {
                                        setAction: definitiveSetActions,
                                        setInfo: definitiveSetInfo)
     if text != codeView.string {  // Hoping for the string comparison fast path...
+      codeView.delimiterPairing.reset()
       codeView.dismissCompletions()
       codeView.completionPlaceholders.removeAll()
 

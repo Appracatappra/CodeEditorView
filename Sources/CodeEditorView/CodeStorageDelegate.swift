@@ -175,6 +175,13 @@ class CodeStorageDelegate: NSObject, NSTextStorageDelegate {
   ///
   private(set) var lastInvalidatedMessageIDs: [LineInfo.MessageBundle.ID] = []
 
+  /// The view handles parentheses and braces when an explicit configuration is supplied.
+  var usesExplicitDelimiterPairing = false
+
+  func usesLegacyPairing(for token: LanguageConfiguration.Token) -> Bool {
+    !usesExplicitDelimiterPairing || (token != .roundBracketOpen && token != .curlyBracketOpen)
+  }
+
   /// If the last text change was a one-character addition, which completed a token, then that token is remembered here
   /// together with its range until the next text change.
   ///
@@ -817,7 +824,7 @@ extension CodeStorageDelegate {
     /// If the given token is an opening bracket, return the lexeme of its matching closing bracket.
     ///
     func matchingLexemeForOpeningBracket(_ token: LanguageConfiguration.Token) -> String? {
-      if token.isOpenBracket, let matching = token.matchingBracket, let lexeme = language.lexeme(of: matching)
+      if token.isOpenBracket, usesLegacyPairing(for: token), let matching = token.matchingBracket, let lexeme = language.lexeme(of: matching)
       {
         return lexeme
       } else {

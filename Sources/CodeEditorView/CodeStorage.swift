@@ -75,10 +75,11 @@ class CodeStorage: NSTextStorage {
     // bracket if it is directly adjacent
     if range.length == 1 && str.isEmpty,
        let deletedToken = token(at: range.location).token,
-       let language     = (delegate as? CodeStorageDelegate)?.language,
+       let codeDelegate = delegate as? CodeStorageDelegate,
+       codeDelegate.usesLegacyPairing(for: deletedToken.token),
        deletedToken.token.isOpenBracket
         && range.location + 1 < length
-        && language.lexeme(of: deletedToken.token)?.count == 1
+        && codeDelegate.language.lexeme(of: deletedToken.token)?.count == 1
         && token(at: range.location + 1).token?.token == deletedToken.token.matchingBracket
     {
 
